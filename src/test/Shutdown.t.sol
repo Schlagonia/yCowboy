@@ -20,10 +20,6 @@ contract ShutdownTest is Setup {
         // Earn Interest
         skip(2 days);
 
-        // Simulate vault rewards
-        uint256 wantRewards = ((_amount * 5) / 1000) * 1e12; // 0.5% rewards
-        airdrop(want, address(strategy), wantRewards);
-
         // Shutdown the strategy
         vm.prank(emergencyAdmin);
         strategy.shutdownStrategy();
@@ -32,11 +28,11 @@ contract ShutdownTest is Setup {
 
         // Make sure we can still withdraw the full amount
         uint256 balanceBefore = asset.balanceOf(user);
-        uint256 wantBalanceBefore = want.balanceOf(user);
 
         // Withdraw all funds
+        uint256 shares = strategy.maxRedeem(user);
         vm.prank(user);
-        strategy.exit();
+        strategy.redeem(shares, user, user);
 
         assertGe(
             asset.balanceOf(user),
@@ -57,10 +53,6 @@ contract ShutdownTest is Setup {
         // Earn Interest
         skip(2 days);
 
-        // Simulate vault rewards
-        uint256 wantRewards = ((_amount * 5) / 1000) * 1e12; // 0.5% rewards
-        airdrop(want, address(strategy), wantRewards);
-
         // Shutdown the strategy
         vm.prank(emergencyAdmin);
         strategy.shutdownStrategy();
@@ -75,8 +67,9 @@ contract ShutdownTest is Setup {
         uint256 balanceBefore = asset.balanceOf(user);
 
         // Withdraw all funds
+        uint256 shares = strategy.maxRedeem(user);
         vm.prank(user);
-        strategy.exit();
+        strategy.redeem(shares, user, user);
         assertGe(
             asset.balanceOf(user),
             balanceBefore + _amount,

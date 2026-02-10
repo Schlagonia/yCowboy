@@ -4,7 +4,7 @@ pragma solidity ^0.8.18;
 import "forge-std/console2.sol";
 import {ExtendedTest} from "./ExtendedTest.sol";
 
-import {CowboyVault, ERC20} from "../../CowboyVault.sol";
+import {TrueMarketsCowboyVault as CowboyVault, ERC20} from "../../TrueMarketsCowboyVault.sol";
 import {TrueMarketsCowboyVaultFactory} from "../../TrueMarketsCowboyVaultFactory.sol";
 import {IStrategyInterface} from "../../interfaces/IStrategyInterface.sol";
 
@@ -68,7 +68,8 @@ contract Setup is ExtendedTest, IEvents {
         strategyFactory = new TrueMarketsCowboyVaultFactory(
             management,
             performanceFeeRecipient,
-            emergencyAdmin
+            emergencyAdmin,
+            1000 // 10% performance fee
         );
 
         // Deploy strategy and set variables

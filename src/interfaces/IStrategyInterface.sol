@@ -1,20 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0
 pragma solidity ^0.8.18;
 
-import {ITokenizedStaker} from "@periphery/Bases/Staker/ITokenizedStaker.sol";
+import {IBase4626Compounder} from "@periphery/Bases/4626Compounder/IBase4626Compounder.sol";
 
-interface IStrategyInterface is ITokenizedStaker {
-    // State variables
-    function vault() external view returns (address);
-
-    function YEETER() external view returns (address);
-
+interface IStrategyInterface is IBase4626Compounder {
     function DEPOSITOR() external view returns (address);
 
-    // Core functions
-    function balanceOfVault() external view returns (uint256);
-
-    function valueOfVault() external view returns (uint256);
-
-    function vaultsMaxWithdraw() external view returns (uint256);
+    function FACTORY() external view returns (address);
 }

@@ -4,82 +4,30 @@ pragma solidity ^0.8.18;
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
-import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
-import {BaseYeeter} from "./periphery/BaseYeeter.sol";
-import {TokenizedStaker, ERC20} from "@periphery/Bases/Staker/TokenizedStaker.sol";
+import {Base4626Compounder, ERC20} from "@periphery/Bases/4626Compounder/Base4626Compounder.sol";
 
-contract CowboyVault is TokenizedStaker {
+interface ICowboyVaultFactory {
+    function performanceFeeRecipient() external view returns (address);
+    function performanceFee() external view returns (uint256);
+}
+
+abstract contract CowboyVault is Base4626Compounder {
     using SafeERC20 for ERC20;
 
-    /// @notice The vault that the `asset` is deposited into.
-    IERC4626 public immutable vault;
-
-    /// @notice Optional profit handler.
-    address public immutable YEETER;
+    
+    address public immutable FACTORY;
 
     address public immutable DEPOSITOR;
 
-    uint256 public lastRewardBalance;
 
     constructor(
         address _asset,
         string memory _name,
         address _vault,
-        address _yeeter,
         address _depositor
-    ) TokenizedStaker(_asset, _name) {
-        asset.forceApprove(_vault, type(uint256).max);
-        vault = IERC4626(_vault);
-        YEETER = _yeeter;
+    ) Base4626Compounder(_asset, _name, _vault) {
         DEPOSITOR = _depositor;
-    }
-
-    /*//////////////////////////////////////////////////////////////
-                NEEDED TO BE OVERRIDDEN BY STRATEGIST
-    //////////////////////////////////////////////////////////////*/
-
-    /**
-     * @dev Can deploy up to '_amount' of 'asset' in the yield source.
-     *
-     * This function is called at the end of a {deposit} or {mint}
-     * call. Meaning that unless a whitelist is implemented it will
-     * be entirely permissionless and thus can be sandwiched or otherwise
-     * manipulated.
-     *
-     * @param _amount The amount of 'asset' that the strategy can attempt
-     * to deposit in the yield source.
-     */
-    function _deployFunds(uint256 _amount) internal override {
-        vault.deposit(_amount, address(this));
-    }
-
-    /**
-     * @dev Should attempt to free the '_amount' of 'asset'.
-     *
-     * NOTE: The amount of 'asset' that is already loose has already
-     * been accounted for.
-     *
-     * This function is called during {withdraw} and {redeem} calls.
-     * Meaning that unless a whitelist is implemented it will be
-     * entirely permissionless and thus can be sandwiched or otherwise
-     * manipulated.
-     *
-     * Should not rely on asset.balanceOf(address(this)) calls other than
-     * for diff accounting purposes.
-     *
-     * Any difference between `_amount` and what is actually freed will be
-     * counted as a loss and passed on to the withdrawer. This means
-     * care should be taken in times of illiquidity. It may be better to revert
-     * if withdraws are simply illiquid so not to realize incorrect losses.
-     *
-     * @param _amount, The amount of 'asset' to be freed.
-     */
-    function _freeFunds(uint256 _amount) internal override {
-        // Use previewWithdraw to round up.
-        uint256 shares = vault.previewWithdraw(_amount);
-        shares = Math.min(shares, balanceOfVault());
-
-        vault.redeem(shares, address(this), address(this));
+        FACTORY = msg.sender;
     }
 
     /**
@@ -130,64 +78,27 @@ contract CowboyVault is TokenizedStaker {
         }
 
         // Fees
-        uint256 performanceFee = TokenizedStrategy.performanceFee();
+        uint256 performanceFee = ICowboyVaultFactory(FACTORY).performanceFee();
         uint256 fee;
         if (performanceFee > 0) {
             fee = (profit * performanceFee) / MAX_BPS;
             asset.safeTransfer(
-                TokenizedStrategy.performanceFeeRecipient(),
+                ICowboyVaultFactory(FACTORY).performanceFeeRecipient(),
                 fee
             );
         }
 
         uint256 remaining = profit - fee;
-        asset.safeTransfer(address(YEETER), remaining);
-        BaseYeeter(YEETER).yeet(remaining);
+
+        _yeet(remaining);
     }
 
-    function balanceOfVault() public view returns (uint256) {
-        return vault.balanceOf(address(this));
-    }
-
-    function balanceOfAsset() public view returns (uint256) {
-        return asset.balanceOf(address(this));
-    }
-
-    function valueOfVault() public view virtual returns (uint256) {
-        return vault.convertToAssets(balanceOfVault());
-    }
-
-    function vaultsMaxWithdraw() public view virtual returns (uint256) {
-        return vault.convertToAssets(vault.maxRedeem(address(this)));
-    }
+    function _yeet(uint256 _amount) internal virtual;
 
     /*//////////////////////////////////////////////////////////////
                     OPTIONAL TO OVERRIDE BY STRATEGIST
     //////////////////////////////////////////////////////////////*/
 
-    /**
-     * @notice Gets the max amount of `asset` that can be withdrawn.
-     * @dev Defaults to an unlimited amount for any address. But can
-     * be overridden by strategists.
-     *
-     * This function will be called before any withdraw or redeem to enforce
-     * any limits desired by the strategist. This can be used for illiquid
-     * or sandwichable strategies.
-     *
-     *   EX:
-     *       return asset.balanceOf(yieldSource);
-     *
-     * This does not need to take into account the `_owner`'s share balance
-     * or conversion rates from shares to assets.
-     *
-     * @param . The address that is withdrawing from the strategy.
-     * @return . The available amount that can be withdrawn in terms of `asset`
-     */
-    function availableWithdrawLimit(
-        address /*_owner*/
-    ) public view override returns (uint256) {
-        return balanceOfAsset() + vaultsMaxWithdraw();
-    }
 
     /**
      * @notice Gets the max amount of `asset` that an address can deposit.
@@ -212,37 +123,13 @@ contract CowboyVault is TokenizedStaker {
      */
     function availableDepositLimit(
         address _owner
-    ) public view override returns (uint256) {
+    ) public view virtual override returns (uint256) {
         if (_owner != DEPOSITOR) {
             return 0;
         }
         return vault.maxDeposit(address(this));
     }
 
-    /**
-     * @dev Optional function for a strategist to override that will
-     * allow management to manually withdraw deployed funds from the
-     * yield source if a strategy is shutdown.
-     *
-     * This should attempt to free `_amount`, noting that `_amount` may
-     * be more than is currently deployed.
-     *
-     * NOTE: This will not realize any profits or losses. A separate
-     * {report} will be needed in order to record any profit/loss. If
-     * a report may need to be called after a shutdown it is important
-     * to check if the strategy is shutdown during {_harvestAndReport}
-     * so that it does not simply re-deploy all funds that had been freed.
-     *
-     * EX:
-     *   if(freeAsset > 0 && !TokenizedStrategy.isShutdown()) {
-     *       depositFunds...
-     *    }
-     *
-     * @param _amount The amount of asset to attempt to free.
-     */
-    function _emergencyWithdraw(uint256 _amount) internal override {
-        _freeFunds(Math.min(_amount, vaultsMaxWithdraw()));
-    }
 
     function rescue(address _token) external {
         require(msg.sender == DEPOSITOR, "!depositor");

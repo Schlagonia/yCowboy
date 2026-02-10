@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.18;
 
-import {CowboyVault, ERC20} from "./CowboyVault.sol";
+import {TrueMarketsCowboyVault as CowboyVault, ERC20} from "./TrueMarketsCowboyVault.sol";
 import {IStrategyInterface} from "./interfaces/IStrategyInterface.sol";
 import {AprOracle} from "@periphery/AprOracle/AprOracle.sol";
 import {StrategyAprOracle} from "./periphery/StrategyAprOracle.sol";
-import {TrueMarketsYeeter} from "./TrueMarketsYeeter.sol";
 
 contract TrueMarketsCowboyVaultFactory {
     event NewCowboyVault(
@@ -18,12 +17,12 @@ contract TrueMarketsCowboyVaultFactory {
         AprOracle(0x1981AD9F44F2EA9aDd2dC4AD7D075c102C70aF92);
 
     StrategyAprOracle public immutable STRATEGY_APR_ORACLE;
-    TrueMarketsYeeter public immutable YEETER_ORIGINAL;
 
     address public immutable emergencyAdmin;
 
     address public management;
     address public performanceFeeRecipient;
+    uint256 public performanceFee;
 
     /// @notice Track the deployments. asset => pool => strategy
     mapping(address => mapping(bytes32 => address)) public deployments;
@@ -31,14 +30,16 @@ contract TrueMarketsCowboyVaultFactory {
     constructor(
         address _management,
         address _performanceFeeRecipient,
-        address _emergencyAdmin
+        address _emergencyAdmin,
+        uint256 _performanceFee
     ) {
         management = _management;
         performanceFeeRecipient = _performanceFeeRecipient;
         emergencyAdmin = _emergencyAdmin;
 
         STRATEGY_APR_ORACLE = new StrategyAprOracle();
-        YEETER_ORIGINAL = new TrueMarketsYeeter();
+
+        performanceFee = _performanceFee;
     }
 
     /**
@@ -62,10 +63,6 @@ contract TrueMarketsCowboyVaultFactory {
             " Vault"
         );
 
-        TrueMarketsYeeter _yeeter = TrueMarketsYeeter(
-            payable(YEETER_ORIGINAL.clone())
-        );
-
         // tokenized strategies available setters.
         IStrategyInterface _newStrategy = IStrategyInterface(
             address(
@@ -73,13 +70,12 @@ contract TrueMarketsCowboyVaultFactory {
                     _asset,
                     _name,
                     _vault,
-                    address(_yeeter),
-                    _depositor
+                    _depositor,
+                    _want,
+                    _poolId
                 )
             )
         );
-
-        _yeeter.initialize(address(_newStrategy), _want, _poolId);
 
         CORE_APR_ORACLE.setOracle(
             address(_newStrategy),
