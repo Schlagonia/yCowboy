@@ -1,8 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0
 pragma solidity ^0.8.18;
 
-import {IStrategy} from "@tokenized-strategy/interfaces/IStrategy.sol";
+import {ITokenizedStaker} from "@periphery/Bases/Staker/ITokenizedStaker.sol";
 
-interface IStrategyInterface is IStrategy {
-    //TODO: Add your specific implementation interface in here.
+interface IStrategyInterface is ITokenizedStaker {
+    // State variables
+    function vault() external view returns (address);
+
+    function YEETER() external view returns (address);
+
+    function DEPOSITOR() external view returns (address);
+
+    // Core functions
+    function balanceOfVault() external view returns (uint256);
+
+    function valueOfVault() external view returns (uint256);
+
+    function vaultsMaxWithdraw() external view returns (uint256);
 }

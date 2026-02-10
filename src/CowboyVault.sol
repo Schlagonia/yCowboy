@@ -1,32 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0
 pragma solidity ^0.8.18;
 
-import {BaseStrategy, ERC20} from "@tokenized-strategy/BaseStrategy.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
-// Import interfaces for many popular DeFi projects, or add your own!
-//import "../interfaces/<protocol>/<Interface>.sol";
+import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
+import {BaseYeeter} from "./periphery/BaseYeeter.sol";
+import {TokenizedStaker, ERC20} from "@periphery/Bases/Staker/TokenizedStaker.sol";
 
-/**
- * The `TokenizedStrategy` variable can be used to retrieve the strategies
- * specific storage data your contract.
- *
- *       i.e. uint256 totalAssets = TokenizedStrategy.totalAssets()
- *
- * This can not be used for write functions. Any TokenizedStrategy
- * variables that need to be updated post deployment will need to
- * come from an external call from the strategies specific `management`.
- */
-
-// NOTE: To implement permissioned functions you can use the onlyManagement, onlyEmergencyAuthorized and onlyKeepers modifiers
-
-contract Strategy is BaseStrategy {
+contract CowboyVault is TokenizedStaker {
     using SafeERC20 for ERC20;
+
+    /// @notice The vault that the `asset` is deposited into.
+    IERC4626 public immutable vault;
+
+    /// @notice Optional profit handler.
+    address public immutable YEETER;
+
+    address public immutable DEPOSITOR;
+
+    uint256 public lastRewardBalance;
 
     constructor(
         address _asset,
-        string memory _name
-    ) BaseStrategy(_asset, _name) {}
+        string memory _name,
+        address _vault,
+        address _yeeter,
+        address _depositor
+    ) TokenizedStaker(_asset, _name) {
+        asset.forceApprove(_vault, type(uint256).max);
+        vault = IERC4626(_vault);
+        YEETER = _yeeter;
+        DEPOSITOR = _depositor;
+    }
 
     /*//////////////////////////////////////////////////////////////
                 NEEDED TO BE OVERRIDDEN BY STRATEGIST
@@ -44,9 +50,7 @@ contract Strategy is BaseStrategy {
      * to deposit in the yield source.
      */
     function _deployFunds(uint256 _amount) internal override {
-        // TODO: implement deposit logic EX:
-        //
-        //      lendingPool.deposit(address(asset), _amount ,0);
+        vault.deposit(_amount, address(this));
     }
 
     /**
@@ -71,9 +75,11 @@ contract Strategy is BaseStrategy {
      * @param _amount, The amount of 'asset' to be freed.
      */
     function _freeFunds(uint256 _amount) internal override {
-        // TODO: implement withdraw logic EX:
-        //
-        //      lendingPool.withdraw(address(asset), _amount);
+        // Use previewWithdraw to round up.
+        uint256 shares = vault.previewWithdraw(_amount);
+        shares = Math.min(shares, balanceOfVault());
+
+        vault.redeem(shares, address(this), address(this));
     }
 
     /**
@@ -103,14 +109,56 @@ contract Strategy is BaseStrategy {
         override
         returns (uint256 _totalAssets)
     {
-        // TODO: Implement harvesting logic and accurate accounting EX:
-        //
-        //      if(!TokenizedStrategy.isShutdown()) {
-        //          _claimAndSellRewards();
-        //      }
-        //      _totalAssets = aToken.balanceOf(address(this)) + asset.balanceOf(address(this));
-        //
-        _totalAssets = asset.balanceOf(address(this));
+        _totalAssets = TokenizedStrategy.totalAssets();
+
+        uint256 looseAssets = balanceOfAsset();
+        uint256 currentAssets = looseAssets + valueOfVault();
+        uint256 profit;
+        if (currentAssets > _totalAssets) {
+            profit = currentAssets - _totalAssets;
+
+            if (profit > looseAssets) {
+                _freeFunds(profit - looseAssets);
+            }
+
+            // Adjust for any rounding losses on withdraw.
+            profit = Math.min(profit, balanceOfAsset());
+
+            // If no profit return actual assets in case of loss
+        } else {
+            return currentAssets;
+        }
+
+        // Fees
+        uint256 performanceFee = TokenizedStrategy.performanceFee();
+        uint256 fee;
+        if (performanceFee > 0) {
+            fee = (profit * performanceFee) / MAX_BPS;
+            asset.safeTransfer(
+                TokenizedStrategy.performanceFeeRecipient(),
+                fee
+            );
+        }
+
+        uint256 remaining = profit - fee;
+        asset.safeTransfer(address(YEETER), remaining);
+        BaseYeeter(YEETER).yeet(remaining);
+    }
+
+    function balanceOfVault() public view returns (uint256) {
+        return vault.balanceOf(address(this));
+    }
+
+    function balanceOfAsset() public view returns (uint256) {
+        return asset.balanceOf(address(this));
+    }
+
+    function valueOfVault() public view virtual returns (uint256) {
+        return vault.convertToAssets(balanceOfVault());
+    }
+
+    function vaultsMaxWithdraw() public view virtual returns (uint256) {
+        return vault.convertToAssets(vault.maxRedeem(address(this)));
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -138,16 +186,7 @@ contract Strategy is BaseStrategy {
     function availableWithdrawLimit(
         address /*_owner*/
     ) public view override returns (uint256) {
-        // NOTE: Withdraw limitations such as liquidity constraints should be accounted for HERE
-        //  rather than _freeFunds in order to not count them as losses on withdraws.
-
-        // TODO: If desired implement withdraw limit logic and any needed state variables.
-
-        // EX:
-        // if(yieldSource.notShutdown()) {
-        //    return asset.balanceOf(address(this)) + asset.balanceOf(yieldSource);
-        // }
-        return asset.balanceOf(address(this));
+        return balanceOfAsset() + vaultsMaxWithdraw();
     }
 
     /**
@@ -170,50 +209,15 @@ contract Strategy is BaseStrategy {
      *
      * @param . The address that is depositing into the strategy.
      * @return . The available amount the `_owner` can deposit in terms of `asset`
-     *
+     */
     function availableDepositLimit(
         address _owner
     ) public view override returns (uint256) {
-        TODO: If desired Implement deposit limit logic and any needed state variables .
-        
-        EX:    
-            uint256 totalAssets = TokenizedStrategy.totalAssets();
-            return totalAssets >= depositLimit ? 0 : depositLimit - totalAssets;
+        if (_owner != DEPOSITOR) {
+            return 0;
+        }
+        return vault.maxDeposit(address(this));
     }
-    */
-
-    /**
-     * @dev Optional function for strategist to override that can
-     *  be called in between reports.
-     *
-     * If '_tend' is used tendTrigger() will also need to be overridden.
-     *
-     * This call can only be called by a permissioned role so may be
-     * through protected relays.
-     *
-     * This can be used to harvest and compound rewards, deposit idle funds,
-     * perform needed position maintenance or anything else that doesn't need
-     * a full report for.
-     *
-     *   EX: A strategy that can not deposit funds without getting
-     *       sandwiched can use the tend when a certain threshold
-     *       of idle to totalAssets has been reached.
-     *
-     * This will have no effect on PPS of the strategy till report() is called.
-     *
-     * @param _totalIdle The current amount of idle funds that are available to deploy.
-     *
-    function _tend(uint256 _totalIdle) internal override {}
-    */
-
-    /**
-     * @dev Optional trigger to override if tend() will be used by the strategy.
-     * This must be implemented if the strategy hopes to invoke _tend().
-     *
-     * @return . Should return true if tend() should be called by keeper or false if not.
-     *
-    function _tendTrigger() internal view override returns (bool) {}
-    */
 
     /**
      * @dev Optional function for a strategist to override that will
@@ -235,14 +239,22 @@ contract Strategy is BaseStrategy {
      *    }
      *
      * @param _amount The amount of asset to attempt to free.
-     *
+     */
     function _emergencyWithdraw(uint256 _amount) internal override {
-        TODO: If desired implement simple logic to free deployed funds.
-
-        EX:
-            _amount = min(_amount, aToken.balanceOf(address(this)));
-            _freeFunds(_amount);
+        _freeFunds(Math.min(_amount, vaultsMaxWithdraw()));
     }
 
-    */
+    function rescue(address _token) external {
+        require(msg.sender == DEPOSITOR, "!depositor");
+        require(
+            _token != address(asset) &&
+                _token != address(vault) &&
+                _token != address(this),
+            "bad token"
+        );
+        ERC20(_token).safeTransfer(
+            msg.sender,
+            ERC20(_token).balanceOf(address(this))
+        );
+    }
 }

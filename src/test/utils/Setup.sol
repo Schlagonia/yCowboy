@@ -2,10 +2,10 @@
 pragma solidity ^0.8.18;
 
 import "forge-std/console2.sol";
-import {Test} from "forge-std/Test.sol";
+import {ExtendedTest} from "./ExtendedTest.sol";
 
-import {Strategy, ERC20} from "../../Strategy.sol";
-import {StrategyFactory} from "../../StrategyFactory.sol";
+import {CowboyVault, ERC20} from "../../CowboyVault.sol";
+import {TrueMarketsCowboyVaultFactory} from "../../TrueMarketsCowboyVaultFactory.sol";
 import {IStrategyInterface} from "../../interfaces/IStrategyInterface.sol";
 
 // Inherit the events so they can be checked if desired.
@@ -19,12 +19,17 @@ interface IFactory {
     function set_protocol_fee_recipient(address) external;
 }
 
-contract Setup is Test, IEvents {
+contract Setup is ExtendedTest, IEvents {
     // Contract instances that we will use repeatedly.
     ERC20 public asset;
+    ERC20 public vault;
+    ERC20 public want;
     IStrategyInterface public strategy;
 
-    StrategyFactory public strategyFactory;
+    bytes32 public poolId =
+        0x8fa5a53fa3db872c0ee9c56a776b4c156c91724be2d2dc8c40529685074560bd;
+
+    TrueMarketsCowboyVaultFactory public strategyFactory;
 
     mapping(string => address) public tokenAddrs;
 
@@ -43,8 +48,8 @@ contract Setup is Test, IEvents {
     uint256 public MAX_BPS = 10_000;
 
     // Fuzz from $0.01 of 1e6 stable coins up to 1 trillion of a 1e18 coin
-    uint256 public maxFuzzAmount = 1e30;
-    uint256 public minFuzzAmount = 10_000;
+    uint256 public maxFuzzAmount = 100_000e6;
+    uint256 public minFuzzAmount = 1e6;
 
     // Default profit max unlock time is set for 10 days
     uint256 public profitMaxUnlockTime = 10 days;
@@ -52,16 +57,17 @@ contract Setup is Test, IEvents {
     function setUp() public virtual {
         _setTokenAddrs();
 
-        // Set asset
-        asset = ERC20(tokenAddrs["DAI"]);
+        // Set tokens
+        asset = ERC20(0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913);
+        vault = ERC20(0xc3BD0A2193c8F027B82ddE3611D18589ef3f62a9); // yvusdc
+        want = ERC20(0xeF184a56276e126F79D1fdae072DF742e76D2381); // Example want token
 
         // Set decimals
         decimals = asset.decimals();
 
-        strategyFactory = new StrategyFactory(
+        strategyFactory = new TrueMarketsCowboyVaultFactory(
             management,
             performanceFeeRecipient,
-            keeper,
             emergencyAdmin
         );
 
@@ -74,6 +80,8 @@ contract Setup is Test, IEvents {
         vm.label(keeper, "keeper");
         vm.label(factory, "factory");
         vm.label(address(asset), "asset");
+        vm.label(address(vault), "vault");
+        vm.label(address(want), "want");
         vm.label(management, "management");
         vm.label(address(strategy), "strategy");
         vm.label(performanceFeeRecipient, "performanceFeeRecipient");
@@ -83,9 +91,11 @@ contract Setup is Test, IEvents {
         // we save the strategy as a IStrategyInterface to give it the needed interface
         IStrategyInterface _strategy = IStrategyInterface(
             address(
-                strategyFactory.newStrategy(
-                    address(asset),
-                    "Tokenized Strategy"
+                strategyFactory.newCowboyVault(
+                    address(vault),
+                    user,
+                    address(want),
+                    poolId
                 )
             )
         );
